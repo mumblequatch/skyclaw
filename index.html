@@ -1,0 +1,1475 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>SKYCLAW — Defender of the Nine Lives</title>
+<style>
+  :root{
+    --void:#07050f;
+    --bezel:#161028;
+    --bezel2:#241a3e;
+    --glow:#8f7fd0;
+    --hot:#ff9b3d;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{height:100%}
+  body{
+    margin:0;background:
+      radial-gradient(120% 90% at 50% 0%, #150e2c 0%, var(--void) 62%);
+    color:#8f7fd0;
+    font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Courier New",monospace;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;
+    padding:14px 10px 18px;gap:10px;min-height:100%;
+    overflow:hidden;
+  }
+  .cab{width:min(100%,880px);display:flex;flex-direction:column;gap:8px}
+  .marquee{
+    width:100%;display:block;image-rendering:pixelated;
+    filter:drop-shadow(0 0 10px rgba(255,155,61,.35));
+  }
+  .bezel{
+    position:relative;padding:10px;border-radius:14px;
+    background:linear-gradient(180deg,var(--bezel2),var(--bezel) 40%,#0d0918);
+    box-shadow:
+      inset 0 1px 0 rgba(255,255,255,.06),
+      inset 0 -2px 8px rgba(0,0,0,.7),
+      0 18px 40px rgba(0,0,0,.6);
+  }
+  .tube{position:relative;width:100%;aspect-ratio:16/9;border-radius:8px;overflow:hidden;background:#000}
+  canvas#screen{
+    display:block;width:100%;height:100%;image-rendering:pixelated;
+  }
+  .scan{
+    position:absolute;inset:0;pointer-events:none;
+    background:repeating-linear-gradient(180deg,rgba(0,0,0,.28) 0 1px,rgba(0,0,0,0) 1px 3px);
+    mix-blend-mode:multiply;
+  }
+  .vig{
+    position:absolute;inset:0;pointer-events:none;
+    background:radial-gradient(115% 105% at 50% 50%,rgba(0,0,0,0) 55%,rgba(0,0,0,.55) 100%);
+  }
+  .legend{
+    display:flex;flex-wrap:wrap;gap:6px 18px;justify-content:center;
+    font-size:10px;letter-spacing:.16em;text-transform:uppercase;opacity:.72;
+  }
+  .legend b{color:var(--hot);font-weight:600}
+
+  /* touch controls: only on coarse pointers */
+  .pad{display:none}
+  @media (hover:none) and (pointer:coarse){
+    .pad{
+      display:flex;width:min(100%,880px);justify-content:space-between;align-items:flex-end;gap:12px;
+      user-select:none;touch-action:none;
+    }
+    .dpad{display:grid;grid-template-columns:repeat(3,52px);grid-template-rows:repeat(3,44px);gap:4px}
+    .btn{
+      display:flex;align-items:center;justify-content:center;
+      background:linear-gradient(180deg,#2b2050,#150e2c);
+      border:1px solid #3a2c66;border-radius:8px;color:#cfc3ff;
+      font:600 11px/1 ui-monospace,monospace;letter-spacing:.1em;
+    }
+    .btn:active{background:linear-gradient(180deg,#4a3688,#241a3e);color:#fff}
+    .acts{display:flex;gap:8px;align-items:flex-end}
+    .big{width:74px;height:74px;border-radius:50%;font-size:12px}
+    .sm{width:58px;height:44px}
+    .sp{visibility:hidden}
+  }
+</style>
+<!-- Plausible Analytics -->
+<script async src="https://plausible.io/js/pa-l22G6JEP7wvc_HwvZWRQ-.js"></script>
+<script>
+  window.plausible=window.plausible||function(){(plausible.q=plausible.q||[]).push(arguments)},plausible.init=plausible.init||function(i){plausible.o=i||{}};
+  plausible.init()
+</script>
+</head>
+<body>
+
+<div class="cab">
+  <canvas class="marquee" id="marquee" width="384" height="46"></canvas>
+  <div class="bezel">
+    <div class="tube">
+      <canvas id="screen" width="384" height="216"></canvas>
+      <div class="scan"></div>
+      <div class="vig"></div>
+    </div>
+  </div>
+  <div class="legend">
+    <span><b>&larr; &rarr;</b> hang back / press ahead</span>
+    <span><b>&uarr; &darr;</b> climb / dive</span>
+    <span><b>space</b> claw shot</span>
+    <span><b>B</b> catnip bomb</span>
+    <span><b>H</b> dash</span>
+    <span><b>P</b> pause</span>
+    <span><b>M</b> sound</span>
+  </div>
+</div>
+
+<div class="pad" id="pad">
+  <div class="dpad">
+    <div class="btn sp"></div><div class="btn" data-k="up">&uarr;</div><div class="btn sp"></div>
+    <div class="btn" data-k="left">&larr;</div><div class="btn sp"></div><div class="btn" data-k="right">&rarr;</div>
+    <div class="btn sp"></div><div class="btn" data-k="down">&darr;</div><div class="btn sp"></div>
+  </div>
+  <div class="acts">
+    <div class="btn sm" data-k="h">DASH</div>
+    <div class="btn sm" data-k="b">BOMB</div>
+    <div class="btn big" data-k="fire">FIRE</div>
+  </div>
+</div>
+
+<script>
+(function(){
+"use strict";
+
+/* ============================================================
+   SKYCLAW — a Defender-shaped arcade game
+   384x216 internal resolution, everything drawn as pixels.
+   ============================================================ */
+
+var CW = 384, CH = 216;
+var cvs = document.getElementById('screen');
+var g = cvs.getContext('2d');
+g.imageSmoothingEnabled = false;
+
+/* ---------- palette ---------- */
+var P = {
+  void:'#0b0620', voidLo:'#150c30',
+  star1:'#3a2d63', star2:'#6f5fb8', star3:'#fdf6d8',
+  hill:'#2c1450', hill2:'#1a0c34', ridge:'#8b46d6', lite:'#ffd21e',
+  lavaHill:'#4a0f14', lavaRidge:'#ff5a2a',
+  catO:'#ff9b3d', catD:'#b8541b', catW:'#fff4e0', catK:'#150a24', catP:'#ff86b8', catG:'#7dfb6d',
+  dogB:'#d09a4a', dogN:'#7a4416', dogR:'#e03b3b', dogY:'#fdf6d8', dogK:'#150a24',
+  mutB:'#ff5ad0', mutN:'#5c0f47', mutR:'#150a24', mutY:'#fff4e0', mutK:'#2a0020',
+  kitC:'#dfe4ff', kitK:'#2a2450',
+  waspY:'#ffd21e', waspK:'#150a24', waspW:'#9fe8ff', waspR:'#ff4040',
+  bugE:'#38c86a', bugD:'#166b3a', bugK:'#150a24', bugO:'#ff9b3d',
+  shot:'#fdf6d8', shot2:'#7dfbff', eshot:'#ff4040',
+  hud:'#6f5fb8', hudHi:'#fdf6d8', warn:'#ff5a2a', ok:'#7dfb6d'
+};
+
+/* ---------- 5x7 bitmap font (hand-authored) ---------- */
+var FONT = {
+  'A':[0x0E,0x11,0x11,0x1F,0x11,0x11,0x11],
+  'B':[0x1E,0x11,0x11,0x1E,0x11,0x11,0x1E],
+  'C':[0x0E,0x11,0x10,0x10,0x10,0x11,0x0E],
+  'D':[0x1E,0x11,0x11,0x11,0x11,0x11,0x1E],
+  'E':[0x1F,0x10,0x10,0x1E,0x10,0x10,0x1F],
+  'F':[0x1F,0x10,0x10,0x1E,0x10,0x10,0x10],
+  'G':[0x0E,0x11,0x10,0x17,0x11,0x11,0x0E],
+  'H':[0x11,0x11,0x11,0x1F,0x11,0x11,0x11],
+  'I':[0x1F,0x04,0x04,0x04,0x04,0x04,0x1F],
+  'J':[0x07,0x02,0x02,0x02,0x02,0x12,0x0C],
+  'K':[0x11,0x12,0x14,0x18,0x14,0x12,0x11],
+  'L':[0x10,0x10,0x10,0x10,0x10,0x10,0x1F],
+  'M':[0x11,0x1B,0x15,0x15,0x11,0x11,0x11],
+  'N':[0x11,0x19,0x19,0x15,0x13,0x13,0x11],
+  'O':[0x0E,0x11,0x11,0x11,0x11,0x11,0x0E],
+  'P':[0x1E,0x11,0x11,0x1E,0x10,0x10,0x10],
+  'Q':[0x0E,0x11,0x11,0x11,0x15,0x12,0x0D],
+  'R':[0x1E,0x11,0x11,0x1E,0x14,0x12,0x11],
+  'S':[0x0F,0x10,0x10,0x0E,0x01,0x01,0x1E],
+  'T':[0x1F,0x04,0x04,0x04,0x04,0x04,0x04],
+  'U':[0x11,0x11,0x11,0x11,0x11,0x11,0x0E],
+  'V':[0x11,0x11,0x11,0x11,0x11,0x0A,0x04],
+  'W':[0x11,0x11,0x11,0x15,0x15,0x1B,0x11],
+  'X':[0x11,0x11,0x0A,0x04,0x0A,0x11,0x11],
+  'Y':[0x11,0x11,0x0A,0x04,0x04,0x04,0x04],
+  'Z':[0x1F,0x01,0x02,0x04,0x08,0x10,0x1F],
+  '0':[0x0E,0x13,0x15,0x15,0x15,0x19,0x0E],
+  '1':[0x04,0x0C,0x04,0x04,0x04,0x04,0x0E],
+  '2':[0x0E,0x11,0x01,0x06,0x08,0x10,0x1F],
+  '3':[0x1F,0x02,0x04,0x02,0x01,0x11,0x0E],
+  '4':[0x02,0x06,0x0A,0x12,0x1F,0x02,0x02],
+  '5':[0x1F,0x10,0x1E,0x01,0x01,0x11,0x0E],
+  '6':[0x06,0x08,0x10,0x1E,0x11,0x11,0x0E],
+  '7':[0x1F,0x01,0x02,0x04,0x08,0x08,0x08],
+  '8':[0x0E,0x11,0x11,0x0E,0x11,0x11,0x0E],
+  '9':[0x0E,0x11,0x11,0x0F,0x01,0x02,0x0C],
+  ' ':[0,0,0,0,0,0,0],
+  ':':[0,0x04,0x04,0,0x04,0x04,0],
+  '-':[0,0,0,0x0E,0,0,0],
+  '.':[0,0,0,0,0,0,0x04],
+  ',':[0,0,0,0,0,0x04,0x08],
+  '!':[0x04,0x04,0x04,0x04,0x04,0,0x04],
+  '?':[0x0E,0x11,0x01,0x06,0x04,0,0x04],
+  "'":[0x04,0x04,0,0,0,0,0],
+  '/':[0x01,0x02,0x02,0x04,0x08,0x08,0x10],
+  '+':[0,0x04,0x04,0x1F,0x04,0x04,0],
+  '*':[0,0x15,0x0E,0x1F,0x0E,0x15,0],
+  '<':[0x02,0x04,0x08,0x10,0x08,0x04,0x02],
+  '>':[0x08,0x04,0x02,0x01,0x02,0x04,0x08],
+  '(':[0x02,0x04,0x08,0x08,0x08,0x04,0x02],
+  ')':[0x08,0x04,0x02,0x02,0x02,0x04,0x08]
+};
+
+function textW(str, sc){ sc = sc||1; return str.length * 6 * sc - sc; }
+
+function text(ctx, str, x, y, col, sc){
+  sc = sc || 1; ctx.fillStyle = col;
+  str = String(str).toUpperCase();
+  for (var i=0;i<str.length;i++){
+    var glyph = FONT[str[i]]; if(!glyph) continue;
+    var gx = x + i*6*sc;
+    for (var r=0;r<7;r++){
+      var bits = glyph[r]; if(!bits) continue;
+      for (var c=0;c<5;c++){
+        if (bits & (1 << (4-c))) ctx.fillRect(gx + c*sc, y + r*sc, sc, sc);
+      }
+    }
+  }
+}
+function textC(ctx, str, y, col, sc){ text(ctx, str, Math.round((CW - textW(str, sc))/2), y, col, sc); }
+
+/* ---------- sprite factory ---------- */
+function makeSprite(rows, map){
+  var w = 0, i, r;
+  for (i=0;i<rows.length;i++) if (rows[i].length > w) w = rows[i].length;
+  var h = rows.length;
+  var c = document.createElement('canvas'); c.width = w; c.height = h;
+  var x = c.getContext('2d');
+  for (r=0;r<h;r++){
+    for (i=0;i<rows[r].length;i++){
+      var col = map[rows[r][i]];
+      if (!col) continue;
+      x.fillStyle = col; x.fillRect(i, r, 1, 1);
+    }
+  }
+  var f = document.createElement('canvas'); f.width = w; f.height = h;
+  var fx = f.getContext('2d'); fx.translate(w,0); fx.scale(-1,1); fx.drawImage(c,0,0);
+  return { c:c, f:f, w:w, h:h };
+}
+function blit(s, x, y, flip){ g.drawImage(flip ? s.f : s.c, Math.round(x), Math.round(y)); }
+
+/* ---------- sprites ---------- */
+var CAT_MAP = { 'O':P.catO, 'D':P.catD, 'W':P.catW, 'K':P.catK, 'P':P.catP, 'G':P.catG };
+
+var CAT_A = makeSprite([
+  "................",
+  ".....WWWW.......",
+  "....WWWWWW......",
+  "...WWWWWW.......",
+  "D.........D.D...",
+  ".D.......DODOD..",
+  ".DOOOOOOOOOOOOD.",
+  "DDOOOOOOOOOGOOPK",
+  ".DOOOOOOOOOOOWWK",
+  "..DOOOOOOOWWW...",
+  "...OO..OO.......",
+  "................"
+], CAT_MAP);
+
+var CAT_B = makeSprite([
+  "................",
+  "................",
+  "................",
+  "................",
+  "D.........D.D...",
+  ".D.......DODOD..",
+  ".DOOWWWWWOOOOOD.",
+  "DDOWWWWWWOOGOOPK",
+  ".DOOWWWWWOOOOWWK",
+  "..DOOOOOOOWWW...",
+  "...OO..OO.......",
+  "................"
+], CAT_MAP);
+
+var CAT_HEAD = makeSprite([
+  ".O...O.",
+  ".OOOOO.",
+  "OGOOOGO",
+  "OOOPOOO",
+  ".OOOOO.",
+  "..OOO.."
+], CAT_MAP);
+
+var DOG_ROWS = [
+  ".....NN.......",
+  "....NNNN..N...",
+  "...NBBBBNNNN..",
+  "...NBBBBBBBN..",
+  "..NBYBBBBBBN..",
+  "..NBBBBBBKKN..",
+  "...NBBBBBBBN..",
+  "...RRRRRRRR...",
+  "...NBBBBBBN...",
+  "....N.NN.N...."
+];
+var DOG  = makeSprite(DOG_ROWS, {'B':P.dogB,'N':P.dogN,'R':P.dogR,'Y':P.dogY,'K':P.dogK});
+var MUT  = makeSprite(DOG_ROWS, {'B':P.mutB,'N':P.mutN,'R':P.mutR,'Y':P.mutY,'K':P.mutK});
+
+var KIT = makeSprite([
+  ".C....C.",
+  ".CC..CC.",
+  ".CCCCCC.",
+  ".CKCCKC.",
+  ".CCCCCC.",
+  "..CCCC..",
+  ".C.CC.C.",
+  "........"
+], {'C':P.kitC,'K':P.kitK});
+
+var WASP_A = makeSprite([
+  "..WW....WW..",
+  ".WWWW..WWWW.",
+  "..KYKYKYKY..",
+  ".KYKYKYKYKR.",
+  "..KYKYKYKY..",
+  "...K.K.K...."
+], {'W':P.waspW,'K':P.waspK,'Y':P.waspY,'R':P.waspR});
+
+var WASP_B = makeSprite([
+  "............",
+  "..WW....WW..",
+  "..KYKYKYKY..",
+  ".KYKYKYKYKR.",
+  "..KYKYKYKY..",
+  "...K.K.K...."
+], {'W':P.waspW,'K':P.waspK,'Y':P.waspY,'R':P.waspR});
+
+var BUG = makeSprite([
+  "...DDDDDD...",
+  "..DEEEEEEDD.",
+  ".DEEEEEEEED.",
+  ".DEEDEEDEED.",
+  ".DEEEEEEEED.",
+  ".DEEDEEDEED.",
+  "..DEEEEEEDD.",
+  "...OKKKKO...",
+  "..K.K..K.K.."
+], {'D':P.bugD,'E':P.bugE,'K':P.bugK,'O':P.bugO});
+
+/* ---------- audio (WebAudio, square + noise) ---------- */
+var AC = null, muted = false, noiseBuf = null;
+function ac(){
+  if (!AC){
+    try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch(e){ AC = null; }
+  }
+  if (AC && AC.state === 'suspended') { try{ AC.resume(); }catch(e){} }
+  return AC;
+}
+function tone(f0, f1, dur, vol, type){
+  if (muted) return; var a = ac(); if (!a) return;
+  try{
+    var o = a.createOscillator(), gn = a.createGain();
+    o.type = type || 'square';
+    o.frequency.setValueAtTime(f0, a.currentTime);
+    o.frequency.exponentialRampToValueAtTime(Math.max(20,f1), a.currentTime + dur);
+    gn.gain.setValueAtTime(vol, a.currentTime);
+    gn.gain.exponentialRampToValueAtTime(0.0008, a.currentTime + dur);
+    o.connect(gn); gn.connect(a.destination);
+    o.start(); o.stop(a.currentTime + dur + 0.02);
+  }catch(e){}
+}
+function noise(dur, vol, hz){
+  if (muted) return; var a = ac(); if (!a) return;
+  try{
+    if (!noiseBuf){
+      noiseBuf = a.createBuffer(1, a.sampleRate * 0.5, a.sampleRate);
+      var d = noiseBuf.getChannelData(0);
+      for (var i=0;i<d.length;i++) d[i] = Math.random()*2-1;
+    }
+    var s = a.createBufferSource(); s.buffer = noiseBuf;
+    var f = a.createBiquadFilter(); f.type='lowpass';
+    f.frequency.setValueAtTime(hz||1800, a.currentTime);
+    f.frequency.exponentialRampToValueAtTime(120, a.currentTime + dur);
+    var gn = a.createGain();
+    gn.gain.setValueAtTime(vol, a.currentTime);
+    gn.gain.exponentialRampToValueAtTime(0.0008, a.currentTime + dur);
+    s.connect(f); f.connect(gn); gn.connect(a.destination);
+    s.start(); s.stop(a.currentTime + dur);
+  }catch(e){}
+}
+var SFX = {
+  shot:  function(){ tone(1200, 220, 0.09, 0.06, 'square'); },
+  boom:  function(){ noise(0.32, 0.13, 2600); },
+  small: function(){ noise(0.16, 0.08, 3000); },
+  hit:   function(){ tone(160, 40, 0.5, 0.14, 'sawtooth'); noise(0.5, 0.12, 1400); },
+  grab:  function(){ tone(300, 900, 0.18, 0.05, 'square'); },
+  save:  function(){ tone(660, 1320, 0.10, 0.06); setTimeout(function(){ tone(880,1760,0.14,0.06); }, 90); },
+  bomb:  function(){ noise(0.6, 0.16, 4000); tone(90, 30, 0.6, 0.10, 'sawtooth'); },
+  leap:  function(){ tone(180, 1600, 0.22, 0.05, 'triangle'); },
+  wave:  function(){ tone(440,880,0.1,0.05); setTimeout(function(){tone(660,1320,0.1,0.05);},110); setTimeout(function(){tone(880,1760,0.18,0.05);},220); },
+  mutate:function(){ tone(200, 1400, 0.35, 0.08, 'sawtooth'); },
+  lost:  function(){ tone(400, 60, 0.5, 0.09, 'triangle'); }
+};
+
+/* ---------- world ---------- */
+var WORLD = CW * 6;              /* 2304 px of planet */
+var TSTEP = 8, TN = WORLD / TSTEP;
+var GROUND = CH - 12;
+var TOP = 34;                    /* playfield top, below scanner + hud */
+var terrain = [], lights = [];
+
+function wrapX(x){ return ((x % WORLD) + WORLD) % WORLD; }
+function wrapDelta(d){ d = ((d % WORLD) + WORLD) % WORLD; if (d > WORLD/2) d -= WORLD; return d; }
+
+function genTerrain(){
+  var seeds = [], k;
+  for (k=0;k<5;k++) seeds.push({ f: 1 + k*2 + Math.floor(Math.random()*3), p: Math.random()*Math.PI*2, a: 26/(k+1) });
+  terrain = []; lights = [];
+  for (var i=0;i<TN;i++){
+    var t = i/TN * Math.PI*2, v = 0;
+    for (k=0;k<seeds.length;k++) v += Math.sin(t*seeds[k].f + seeds[k].p) * seeds[k].a;
+    terrain[i] = GROUND - Math.abs(v)*0.62 - 4;
+  }
+  for (i=0;i<TN;i+=1){
+    if (Math.random() < 0.10) lights.push({ i:i, o: Math.random()*6.28 });
+  }
+}
+function groundY(x){
+  x = wrapX(x);
+  var f = x / TSTEP, i0 = Math.floor(f) % TN, i1 = (i0+1) % TN, t = f - Math.floor(f);
+  return terrain[i0] * (1-t) + terrain[i1] * t;
+}
+
+/* ---------- state ---------- */
+var S = {
+  state:'title', t:0, paused:false,
+  score:0, hi:0, lives:3, bombs:3, wave:1,
+  waveTime:0, waveEnding:0, msg:'', msgT:0, msgSub:'',
+  flash:0, shake:0, burning:false, nextLife:10000,
+  respawn:0, scroll:1.35, quota:0, spawned:0, spawnT:70,
+  taken:0, takenWave:0, saved:0, dist:0
+};
+var camX = 0;
+var p = null;
+var bullets = [], ebullets = [], dogs = [], bugs = [], kits = [], parts = [], pops = [];
+var stars = [];
+
+for (var si=0; si<130; si++){
+  stars.push({ x: Math.random()*WORLD, y: TOP + Math.random()*(CH-TOP-30), z: Math.random()*0.7 + 0.15 });
+}
+
+function newPlayer(){
+  return { sx: 72, x: wrapX(camX + 72), y: TOP + 56, vx:0, vy:0, face:1,
+           cool:0, carry:null, inv:120, dead:false, dash:0 };
+}
+
+function mkDog(x, y){
+  return { type:'dog', x:x, y:y, vx:-0.35, vy:0, w:14, h:10,
+           carry:null, target:null, think:0, shoot: 60 + Math.random()*180, ph: Math.random()*6.28 };
+}
+function mkMut(x, y){
+  return { type:'mut', x:x, y:y, vx:0, vy:0, w:14, h:10, think:0, shoot: 40 + Math.random()*90, ph: Math.random()*6.28 };
+}
+function mkWasp(x, y){
+  return { type:'wasp', x:x, y:y, vx:-1.1, vy:0, w:12, h:6, ph: Math.random()*6.28, shoot: 90 + Math.random()*120 };
+}
+function mkBug(x, y){
+  return { type:'bug', x:x, y:y, vx:-(0.35 + Math.random()*0.5), vy:0, w:12, h:9,
+           drop: 90 + Math.random()*160, ph: Math.random()*6.28 };
+}
+function mkKit(x){
+  return { x:x, y: groundY(x) - 8, vy:0, state:'ground', held:null, fall:0, w:8, h:8, ph:Math.random()*6.28 };
+}
+
+function seedKittens(){
+  kits = [];
+  for (var i=1;i<=5;i++) kits.push(mkKit(wrapX(camX + CW*0.75 + i*170 + Math.random()*70)));
+}
+function updateBurn(){ S.burning = (S.taken - S.saved) >= 3; }
+function maintainKittens(){
+  var i, far = -1e9;
+  for (i=kits.length-1;i>=0;i--){
+    var k = kits[i];
+    if (k.state === 'held' || k.state === 'carried') continue;
+    var kx = sxOf(k.x);
+    if (kx < -30){ kits.splice(i,1); continue; }
+    if (kx > far) far = kx;
+  }
+  /* keep one colony roughly every 200px of road ahead, never a crowd */
+  if (far < CW + 130 && kits.length < 8){
+    kits.push(mkKit(wrapX(camX + CW + 150 + Math.random()*120)));
+  }
+}
+
+function newGame(){
+  genTerrain();
+  S.score = 0; S.lives = 3; S.bombs = 3; S.wave = 1; S.burning = false;
+  S.nextLife = 10000; S.respawn = 0; S.taken = 0; S.saved = 0; S.dist = 0;
+  bullets = []; ebullets = []; dogs = []; bugs = []; parts = []; pops = []; kits = [];
+  camX = 0;
+  seedKittens();
+  p = newPlayer();
+  startWave(1);
+  S.state = 'play';
+}
+
+function startWave(n){
+  S.wave = n; S.waveTime = 0; S.waveEnding = 0;
+  ebullets = [];
+  S.quota = 6 + n*3;
+  S.spawned = 0; S.spawnT = 70; S.takenWave = 0;
+  S.scroll = Math.min(1.35 + (n-1)*0.14, 3.1);
+  msg('WAVE ' + n, S.quota + ' INBOUND FROM THE EAST');
+  SFX.wave();
+}
+
+function msg(a, b){ S.msg = a; S.msgSub = b || ''; S.msgT = 150; }
+
+/* ---------- effects ---------- */
+function burst(x, y, col, n, spd){
+  for (var i=0;i<n;i++){
+    var a = Math.random()*6.28, s = Math.random()*(spd||2.2)+0.4;
+    parts.push({ x:x, y:y, vx:Math.cos(a)*s, vy:Math.sin(a)*s, life: 18+Math.random()*22, col:col });
+  }
+}
+function pop(x, y, v){ pops.push({ x:x, y:y, v:v, life:52 }); }
+function addScore(n, x, y){
+  S.score += n;
+  if (x !== undefined) pop(x, y, n);
+  if (S.score >= S.nextLife){ S.lives++; S.nextLife += 10000; msg('EXTRA LIFE', 'NINE LIVES AND COUNTING'); SFX.save(); }
+}
+
+/* ---------- input ---------- */
+var keys = {};
+var KMAP = {
+  'arrowup':'up','w':'up','arrowdown':'down','s':'down',
+  'arrowleft':'left','a':'left','arrowright':'right','d':'right',
+  ' ':'fire','z':'fire','enter':'fire','x':'fire',
+  'b':'b','shift':'h','h':'h','p':'p','m':'m'
+};
+function norm(k){ return KMAP[String(k).toLowerCase()] || String(k).toLowerCase(); }
+
+window.addEventListener('keydown', function(e){
+  var k = norm(e.key);
+  if (['up','down','left','right','fire','b','h','p'].indexOf(k) >= 0) e.preventDefault();
+  if (!keys[k]) press(k);
+  keys[k] = true;
+}, {passive:false});
+window.addEventListener('keyup', function(e){ keys[norm(e.key)] = false; });
+
+function press(k){
+  ac();
+  if (k === 'm'){ muted = !muted; msg(muted ? 'SOUND OFF' : 'SOUND ON', ''); return; }
+  if (S.state === 'title'){ if (k === 'fire') newGame(); return; }
+  if (S.state === 'over'){ if (k === 'fire') S.state = 'title'; return; }
+  if (k === 'p'){ S.paused = !S.paused; return; }
+  if (S.paused || !p || p.dead) return;
+  if (k === 'b') smartBomb();
+  if (k === 'h') dash();
+}
+
+/* touch */
+var pad = document.getElementById('pad');
+function bindPad(){
+  var btns = pad.querySelectorAll('[data-k]');
+  Array.prototype.forEach.call(btns, function(b){
+    var k = b.getAttribute('data-k');
+    b.addEventListener('pointerdown', function(e){ e.preventDefault(); if(!keys[k]) press(k); keys[k]=true; b.setPointerCapture(e.pointerId); });
+    b.addEventListener('pointerup', function(e){ e.preventDefault(); keys[k]=false; });
+    b.addEventListener('pointercancel', function(){ keys[k]=false; });
+    b.addEventListener('pointerleave', function(){ keys[k]=false; });
+  });
+}
+bindPad();
+cvs.addEventListener('pointerdown', function(){ ac(); if (S.state==='title') newGame(); else if (S.state==='over') S.state='title'; });
+
+/* ---------- player actions ---------- */
+function smartBomb(){
+  if (S.bombs <= 0) return;
+  S.bombs--; S.flash = 10; S.shake = 8; SFX.bomb();
+  var i, killed = 0;
+  for (i=dogs.length-1;i>=0;i--){
+    if (onScreen(dogs[i].x)){ killDog(dogs[i], i, false); killed++; }
+  }
+  for (i=bugs.length-1;i>=0;i--){
+    if (onScreen(bugs[i].x)){
+      burst(bugs[i].x, bugs[i].y, bugs[i].type==='wasp'?P.waspY:P.bugE, 12);
+      addScore(bugs[i].type==='wasp'?250:200, bugs[i].x, bugs[i].y);
+      bugs.splice(i,1); killed++;
+    }
+  }
+  ebullets = ebullets.filter(function(b){ return !onScreen(b.x); });
+  if (!killed) msg('CATNIP WASTED', '');
+}
+function dash(){
+  if (p.dash > 0) return;
+  p.dash = 20; p.inv = Math.max(p.inv, 34);
+  burst(p.x - 9, p.y + 2, P.shot2, 14, 2.2);
+  SFX.leap();
+}
+function onScreen(x){ var d = sxOf(x); return d > -24 && d < CW + 24; }
+function sxOf(x){ var d = wrapX(x - camX); if (d > WORLD - 120) d -= WORLD; return d; }
+
+/* ---------- updates ---------- */
+function update(){
+  S.t++;
+  if (S.msgT > 0) S.msgT--;
+  if (S.flash > 0) S.flash--;
+  if (S.shake > 0) S.shake--;
+  updateParts(); updatePops();
+
+  if (S.state === 'title'){ titleTick(); return; }
+  if (S.state === 'over'){ return; }
+  if (S.paused) return;
+
+  S.waveTime++;
+
+  updateCam();
+  if (S.respawn > 0){
+    S.respawn--;
+    if (S.respawn === 0) p = newPlayer();
+  } else if (p && !p.dead){
+    updatePlayer();
+  }
+  updateBullets(); updateEbullets(); updateDogs(); updateBugs(); updateKits();
+  maintainKittens(); spawnLogic(); checkWave();
+}
+
+function updatePlayer(){
+  var ACC = 0.44, MAX = 3.6;
+  if (keys.left) p.vx -= ACC;
+  if (keys.right) p.vx += ACC;
+  if (!keys.left && !keys.right) p.vx *= 0.86;
+  if (p.vx > MAX) p.vx = MAX; if (p.vx < -MAX) p.vx = -MAX;
+
+  var vt = 0;
+  if (keys.up) vt -= 2.4;
+  if (keys.down) vt += 2.4;
+  p.vy += (vt - p.vy) * 0.28;
+
+  if (p.dash > 0){ p.dash--; p.sx += 3.1; if (S.t % 2 === 0) burst(p.x - 11, p.y + 3, P.shot2, 1, 1.1); }
+  p.sx += p.vx;
+  if (p.sx < 16){ p.sx = 16; if (p.vx < 0) p.vx = 0; }
+  if (p.sx > 246){ p.sx = 246; if (p.vx > 0) p.vx = 0; }
+  p.x = wrapX(camX + p.sx);
+  p.y += p.vy;
+
+  var gy = groundY(p.x + 8) - 12;
+  if (p.y > gy){ p.y = gy; if (p.vy > 0) p.vy = 0; }
+  if (p.y < TOP + 2){ p.y = TOP + 2; if (p.vy < 0) p.vy = 0; }
+
+  if (p.inv > 0) p.inv--;
+  if (p.cool > 0) p.cool--;
+  if (keys.fire && p.cool === 0){
+    bullets.push({ x: wrapX(p.x + 11), y: p.y + 1, vx: 9.6, life: 46 });
+    p.cool = 7; SFX.shot();
+  }
+
+  /* deliver a carried kitten */
+  if (p.carry){
+    p.carry.x = p.x - 2; p.carry.y = p.y + 10;
+    if (p.y >= groundY(p.x) - 22){
+      p.carry.state = 'ground'; p.carry.y = groundY(p.carry.x) - 8; p.carry.vy = 0;
+      p.carry.rescued = true; p.carry = null;
+      S.saved++; updateBurn();
+      addScore(500, p.x, p.y - 10); SFX.save();
+      msg('KITTEN HOME', '+500');
+    }
+  }
+}
+
+function updateBullets(){
+  for (var i=bullets.length-1;i>=0;i--){
+    var b = bullets[i];
+    b.x = wrapX(b.x + b.vx); b.life--;
+    var hitSomething = false;
+    var j;
+    for (j=dogs.length-1;j>=0 && !hitSomething;j--){
+      if (near(b.x, b.y, dogs[j].x, dogs[j].y, 9, 8)){ killDog(dogs[j], j, true); hitSomething = true; }
+    }
+    for (j=bugs.length-1;j>=0 && !hitSomething;j--){
+      var e = bugs[j];
+      if (near(b.x, b.y, e.x, e.y, 8, 6)){
+        burst(e.x, e.y, e.type==='wasp'?P.waspY:P.bugE, 10);
+        addScore(e.type==='wasp'?250:200, e.x, e.y);
+        bugs.splice(j,1); SFX.small(); hitSomething = true;
+      }
+    }
+    if (hitSomething || b.life <= 0) bullets.splice(i,1);
+  }
+}
+
+function killDog(d, idx, scored){
+  var isMut = d.type === 'mut';
+  burst(d.x, d.y, isMut ? P.mutB : P.dogB, 12);
+  if (d.carry){
+    d.carry.state = 'falling'; d.carry.held = null; d.carry.vy = 0.2; d.carry.fall = 0;
+  }
+  addScore(isMut ? 200 : 150, d.x, d.y);
+  dogs.splice(idx,1);
+  SFX.small();
+}
+
+function updateEbullets(){
+  for (var i=ebullets.length-1;i>=0;i--){
+    var b = ebullets[i];
+    b.x = wrapX(b.x + b.vx); b.y += b.vy; b.life--;
+    if (b.bomb){
+      b.vy += 0.08;
+      if (b.y >= groundY(b.x) - 3){ burst(b.x, b.y, P.warn, 8); ebullets.splice(i,1); SFX.small(); continue; }
+    }
+    if (p && !p.dead && p.inv === 0 && near(b.x, b.y, p.x, p.y, 8, 6)){ playerHit(); ebullets.splice(i,1); continue; }
+    if (b.life <= 0 || b.y > CH || b.y < TOP - 8) ebullets.splice(i,1);
+  }
+}
+
+function enemyShoot(e, spd, bomb){
+  if (!p || p.dead || !onScreen(e.x)) return;
+  if (wrapDelta(e.x - p.x) < -4) return;
+  if (bomb){
+    ebullets.push({ x:e.x, y:e.y+6, vx: e.vx*0.5, vy: 0.6, life: 300, bomb:true });
+  } else {
+    var dx = wrapDelta(p.x - e.x), dy = p.y - e.y;
+    var m = Math.sqrt(dx*dx + dy*dy) || 1;
+    ebullets.push({ x:e.x, y:e.y, vx: dx/m*spd, vy: dy/m*spd, life: 200 });
+  }
+  tone(320, 120, 0.07, 0.03, 'square');
+}
+
+function updateDogs(){
+  for (var i=dogs.length-1;i>=0;i--){
+    var d = dogs[i];
+    d.ph += 0.05;
+    if (d.type === 'dog'){
+      if (!d.carry){
+        if (d.think-- <= 0){
+          d.think = 40;
+          d.target = null;
+          var best = 1e9;
+          for (var k=0;k<kits.length;k++){
+            if (kits[k].state !== 'ground') continue;
+            if (kits[k].held) continue;
+            if (p && sxOf(kits[k].x) < p.sx - 20) continue;
+            var dist = Math.abs(wrapDelta(kits[k].x - d.x));
+            if (dist < best){ best = dist; d.target = kits[k]; }
+          }
+        }
+        if (d.target && (d.target.state === 'ground')){
+          var dx = wrapDelta(d.target.x - d.x);
+          d.vx += (Math.sign(dx) * 0.9 - d.vx) * 0.05;
+          var want = d.target.y - 12;
+          d.vy += ((d.y < want ? 0.55 : -0.35) - d.vy) * 0.06;
+          if (Math.abs(dx) < 7 && Math.abs(d.target.y - d.y) < 14){
+            d.carry = d.target; d.target.held = d; d.target.state = 'held';
+            SFX.grab(); msg('HOUND HAS A KITTEN', 'SHOOT IT DOWN');
+          }
+        } else {
+          d.vx += (-0.5 - d.vx) * 0.04;
+          d.vy = Math.sin(d.ph) * 0.55;
+        }
+      } else {
+        d.vx += (S.scroll*0.55 - d.vx) * 0.08; d.vy = -0.85;
+        d.carry.x = d.x; d.carry.y = d.y + 11;
+        if (d.y < TOP + 4){
+          /* abduction complete: kitten lost, the hound comes back changed */
+          loseKit(d.carry);
+          burst(d.x, d.y, P.mutB, 16, 3);
+          dogs.splice(i,1);
+          dogs.push(mkMut(wrapX(camX + CW + 14), TOP + 8 + Math.random()*40));
+          SFX.mutate(); msg('KITTEN TAKEN', 'THE HOUND HAS TURNED');
+          continue;
+        }
+      }
+      if (--d.shoot <= 0){ d.shoot = 90 + Math.random()*160; enemyShoot(d, 1.7, false); }
+    } else {
+      /* mutant: fast, erratic chase */
+      if (p && !p.dead){
+        var mx = wrapDelta(p.x - d.x), my = p.y - d.y;
+        var mm = Math.sqrt(mx*mx+my*my) || 1;
+        if (mx < 8){
+          d.vx += (mx/mm * 2.4 - d.vx) * 0.05 + Math.sin(d.ph*2.1)*0.14;
+          d.vy += (my/mm * 2.0 - d.vy) * 0.05 + Math.cos(d.ph*1.7)*0.14;
+        } else {
+          d.vx += (-3.0 - d.vx) * 0.06;   /* overshot: peel away west, never circle back */
+        }
+      }
+      if (--d.shoot <= 0){ d.shoot = 70 + Math.random()*110; enemyShoot(d, 2.1, false); }
+    }
+
+    d.x = wrapX(d.x + d.vx); d.y += d.vy;
+    var gy = groundY(d.x) - 10;
+    if (d.y > gy){ d.y = gy; d.vy = -Math.abs(d.vy)*0.5; }
+    if (d.y < TOP){ d.y = TOP; if (d.vy < 0) d.vy = 0; }
+
+    if (!d.carry && sxOf(d.x) < -34){ dogs.splice(i,1); continue; }
+    if (p && !p.dead && p.inv === 0 && near(d.x, d.y+4, p.x, p.y+4, 11, 9)){ playerHit(); }
+  }
+}
+
+function updateBugs(){
+  for (var i=bugs.length-1;i>=0;i--){
+    var e = bugs[i];
+    e.ph += 0.14;
+    if (e.type === 'wasp'){
+      if (p && !p.dead){
+        var dx = wrapDelta(p.x - e.x), dy = p.y - e.y;
+        var m = Math.sqrt(dx*dx+dy*dy) || 1;
+        if (dx < 6){
+          e.vx += (dx/m * 3.2 - e.vx) * 0.045;
+          e.vy += (dy/m * 2.4 - e.vy) * 0.045;
+          e.vy += Math.sin(e.ph) * 0.22;
+        } else {
+          e.vx += (-3.2 - e.vx) * 0.07; e.vy *= 0.92;
+        }
+      }
+      if (--e.shoot <= 0){ e.shoot = 110 + Math.random()*140; enemyShoot(e, 2.4, false); }
+    } else {
+      e.vy = Math.sin(e.ph*0.35) * 0.55;
+      if (--e.drop <= 0){ e.drop = 120 + Math.random()*180; enemyShoot(e, 0, true); }
+    }
+    e.x = wrapX(e.x + e.vx); e.y += e.vy;
+    var gy = groundY(e.x) - 12;
+    if (e.y > gy){ e.y = gy; e.vy = -Math.abs(e.vy); }
+    if (e.y < TOP){ e.y = TOP; e.vy = Math.abs(e.vy); }
+    if (sxOf(e.x) < -34){ bugs.splice(i,1); continue; }
+    if (p && !p.dead && p.inv === 0 && near(e.x, e.y+3, p.x, p.y+4, 10, 8)){ playerHit(); }
+  }
+}
+
+function removeKit(k){
+  var idx = kits.indexOf(k);
+  if (idx >= 0) kits.splice(idx,1);
+  if (p && p.carry === k) p.carry = null;
+}
+function loseKit(k){
+  var was = S.burning;
+  S.taken++; S.takenWave++; removeKit(k); updateBurn();
+  if (S.burning && !was){
+    S.flash = 12; S.shake = 10; SFX.hit();
+    msg('THE PLANET BURNS', 'BRING KITTENS HOME TO COOL IT');
+  }
+}
+
+function updateKits(){
+  for (var i=kits.length-1;i>=0;i--){
+    var k = kits[i];
+    k.ph += 0.06;
+    if (k.state === 'ground'){
+      k.y = groundY(k.x) - 8;
+    } else if (k.state === 'falling'){
+      k.vy += 0.13; k.y += k.vy; k.fall++;
+      if (p && !p.dead && !p.carry && near(k.x, k.y, p.x, p.y+6, 10, 10)){
+        k.state = 'carried'; p.carry = k; SFX.grab(); addScore(250, k.x, k.y); msg('CAUGHT', '+250');
+      } else if (k.y >= groundY(k.x) - 8){
+        if (k.fall > 84){ burst(k.x, k.y, P.kitC, 10); loseKit(k); SFX.lost(); msg('KITTEN LOST', ''); }
+        else { k.state = 'ground'; k.vy = 0; k.y = groundY(k.x) - 8; }
+      }
+    }
+  }
+}
+
+function spawnLogic(){
+  /* everything enters from the east edge, never above, below, or behind */
+  if (S.waveEnding > 0 || S.spawned >= S.quota) return;
+  if (--S.spawnT > 0) return;
+  S.spawnT = Math.max(26, 82 - S.wave*4) + Math.random()*36;
+  var x = wrapX(camX + CW + 16);
+  var roll = Math.random();
+  if (roll < 0.56){
+    dogs.push(mkDog(x, TOP + 6 + Math.random()*54));
+  } else if (roll < 0.82){
+    bugs.push(mkBug(x, TOP + 16 + Math.random()*(GROUND - TOP - 60)));
+  } else {
+    bugs.push(mkWasp(x, TOP + 12 + Math.random()*(GROUND - TOP - 50)));
+  }
+  S.spawned++;
+}
+
+function playerHit(){
+  if (!p || p.dead) return;
+  p.dead = true;
+  if (p.carry){ p.carry.state = 'falling'; p.carry.fall = 60; p.carry = null; }
+  burst(p.x, p.y, P.catO, 26, 3.4);
+  burst(p.x, p.y, P.catW, 14, 2.4);
+  S.flash = 8; S.shake = 12; SFX.hit();
+  S.lives--;
+  if (S.lives <= 0){
+    S.state = 'over';
+    if (S.score > S.hi){ S.hi = S.score; saveHi(); }
+  } else {
+    S.respawn = 90;
+    ebullets = [];
+  }
+}
+
+function updateCam(){
+  camX = wrapX(camX + S.scroll);
+  S.dist += S.scroll;
+}
+
+function checkWave(){
+  if (S.waveEnding > 0){
+    S.waveEnding--;
+    if (S.waveEnding === 0) startWave(S.wave + 1);
+    return;
+  }
+  if (S.spawned >= S.quota && dogs.length === 0 && bugs.length === 0 && S.respawn === 0){
+    var clean = Math.max(0, 4 - S.takenWave);
+    var bonus = 300 * S.wave + clean * 250 * S.wave;
+    addScore(bonus);
+    S.bombs++;
+    msg('WAVE ' + S.wave + ' CLEARED',
+        (S.takenWave === 0 ? 'NOT ONE KITTEN LOST   +' : S.takenWave + ' LOST   +') + bonus);
+    S.waveEnding = 170;
+  }
+}
+
+function updateParts(){
+  for (var i=parts.length-1;i>=0;i--){
+    var q = parts[i];
+    q.x = wrapX(q.x + q.vx); q.y += q.vy; q.vy += 0.045; q.vx *= 0.99; q.life--;
+    if (q.life <= 0) parts.splice(i,1);
+  }
+}
+function updatePops(){
+  for (var i=pops.length-1;i>=0;i--){ pops[i].y -= 0.35; if (--pops[i].life <= 0) pops.splice(i,1); }
+}
+
+function near(ax, ay, bx, by, rx, ry){
+  return Math.abs(wrapDelta(ax-bx)) < rx && Math.abs(ay-by) < ry;
+}
+
+/* ---------- title attract mode ---------- */
+var demoCat = { x: 40, y: 120, dir: 1 };
+function titleTick(){
+  camX = wrapX(camX + 1.05);
+  demoCat.x = 72;
+  demoCat.y = 134 + Math.sin(S.t*0.04) * 12;
+  maintainKittens();
+}
+
+/* ---------- render ---------- */
+function render(){
+  var ox = 0, oy = 0;
+  if (S.shake > 0){ ox = (Math.random()*2-1) * S.shake * 0.5; oy = (Math.random()*2-1) * S.shake * 0.4; }
+
+  /* sky */
+  var grd = g.createLinearGradient(0, TOP, 0, CH);
+  grd.addColorStop(0, P.void); grd.addColorStop(1, S.burning ? '#1c0714' : P.voidLo);
+  g.fillStyle = '#000'; g.fillRect(0,0,CW,CH);
+  g.fillStyle = grd; g.fillRect(0, TOP-6, CW, CH-TOP+6);
+
+  g.save();
+  g.beginPath(); g.rect(0, TOP-6, CW, CH-TOP+6); g.clip();
+  g.translate(ox, oy);
+
+  drawStars();
+  drawTerrain();
+
+  if (S.state === 'title'){
+    drawTitleScene();
+  } else {
+    drawKits(); drawDogs(); drawBugs(); drawEbullets(); drawBullets();
+    if (p && !p.dead) drawCat(p.sx, p.y, p.inv);
+    drawParts(); drawPops();
+  }
+  g.restore();
+
+  drawScanner();
+  drawHud();
+  drawOverlays();
+
+  if (S.flash > 0){
+    g.fillStyle = 'rgba(255,244,224,' + (S.flash/14) + ')';
+    g.fillRect(0, 0, CW, CH);
+  }
+}
+
+function drawStars(){
+  for (var i=0;i<stars.length;i++){
+    var s = stars[i];
+    var x = wrapX(s.x - camX * s.z);
+    if (x > CW) continue;
+    var tw = (S.t*0.05 + i) % 6.28;
+    g.fillStyle = s.z > 0.6 ? P.star3 : (s.z > 0.4 ? P.star2 : P.star1);
+    var sz = s.z > 0.6 && Math.sin(tw) > 0.9 ? 2 : 1;
+    g.fillRect(Math.round(x), Math.round(s.y), sz, 1);
+  }
+}
+
+function drawTerrain(){
+  var fill = S.burning ? P.lavaHill : P.hill;
+  var ridge = S.burning ? P.lavaRidge : P.ridge;
+  g.beginPath();
+  g.moveTo(-2, CH);
+  for (var x=-2;x<=CW+2;x+=2){ g.lineTo(x, Math.round(groundY(camX + x))); }
+  g.lineTo(CW+2, CH); g.closePath();
+  g.fillStyle = fill; g.fill();
+
+  g.fillStyle = ridge;
+  for (x=-2;x<=CW+2;x++){ g.fillRect(x, Math.round(groundY(camX + x)), 1, 1); }
+
+  /* settlement lights along the ridge */
+  for (var i=0;i<lights.length;i++){
+    var wx = lights[i].i * TSTEP;
+    var sx = sxOf(wx);
+    if (sx < -4 || sx > CW+4) continue;
+    var flick = Math.sin(S.t*0.06 + lights[i].o);
+    g.fillStyle = S.burning ? P.lavaRidge : (flick > 0 ? P.lite : P.ridge);
+    g.fillRect(Math.round(sx), Math.round(groundY(wx)) + 3, 1, 2);
+  }
+}
+
+function drawCat(sx, y, inv){
+  if (inv > 0 && Math.floor(S.t/3) % 2 === 0) return;
+  var s = (Math.floor(S.t/5) % 2 === 0) ? CAT_A : CAT_B;
+  blit(s, sx - 8, y - 6, false);
+  var len = (p && p.dash > 0) ? 7 : (keys.right ? 4 : 2);
+  g.fillStyle = Math.floor(S.t/2)%2 ? P.shot2 : P.catW;
+  g.fillRect(Math.round(sx - 9 - len), Math.round(y + 1), len, 1);
+  if (len > 4) g.fillRect(Math.round(sx - 8 - len), Math.round(y + 4), len - 2, 1);
+}
+
+function drawDogs(){
+  for (var i=0;i<dogs.length;i++){
+    var d = dogs[i], sx = sxOf(d.x);
+    if (sx < -20 || sx > CW+20) continue;
+    var s = d.type === 'mut' ? MUT : DOG;
+    var bob = Math.sin(d.ph*2) * 1;
+    blit(s, sx - 7, d.y - 5 + bob, d.vx < 0);
+    if (d.type === 'mut'){
+      g.fillStyle = Math.floor(S.t/4)%2 ? P.mutY : P.mutB;
+      g.fillRect(Math.round(sx-8), Math.round(d.y-7+bob), 1, 1);
+      g.fillRect(Math.round(sx+7), Math.round(d.y-7+bob), 1, 1);
+    }
+  }
+}
+
+function drawBugs(){
+  for (var i=0;i<bugs.length;i++){
+    var e = bugs[i], sx = sxOf(e.x);
+    if (sx < -20 || sx > CW+20) continue;
+    if (e.type === 'wasp'){
+      blit(Math.floor(S.t/3)%2 ? WASP_A : WASP_B, sx - 6, e.y - 3, e.vx < 0);
+    } else {
+      blit(BUG, sx - 6, e.y - 4, e.vx < 0);
+    }
+  }
+}
+
+function drawKits(){
+  for (var i=0;i<kits.length;i++){
+    var k = kits[i], sx = sxOf(k.x);
+    if (sx < -12 || sx > CW+12) continue;
+    var wig = (k.state === 'ground') ? Math.round(Math.sin(k.ph)*0.6) : 0;
+    blit(KIT, sx - 4 + wig, k.y - 4);
+    if (k.state === 'falling' && Math.floor(S.t/4)%2){
+      g.fillStyle = P.warn; g.fillRect(Math.round(sx-1), Math.round(k.y-8), 2, 1);
+    }
+  }
+}
+
+function drawBullets(){
+  for (var i=0;i<bullets.length;i++){
+    var b = bullets[i], sx = sxOf(b.x);
+    if (sx < -16 || sx > CW+16) continue;
+    g.fillStyle = P.shot;  g.fillRect(Math.round(sx), Math.round(b.y), 10, 1);
+    g.fillStyle = P.shot2; g.fillRect(Math.round(sx + (b.vx>0?8:0)), Math.round(b.y), 3, 1);
+  }
+}
+function drawEbullets(){
+  for (var i=0;i<ebullets.length;i++){
+    var b = ebullets[i], sx = sxOf(b.x);
+    if (sx < -8 || sx > CW+8) continue;
+    if (b.bomb){
+      g.fillStyle = Math.floor(S.t/4)%2 ? P.warn : P.bugE;
+      g.fillRect(Math.round(sx-1), Math.round(b.y-2), 3, 4);
+    } else {
+      g.fillStyle = P.eshot;
+      g.fillRect(Math.round(sx-1), Math.round(b.y), 3, 1);
+      g.fillRect(Math.round(sx), Math.round(b.y-1), 1, 3);
+    }
+  }
+}
+function drawParts(){
+  for (var i=0;i<parts.length;i++){
+    var q = parts[i], sx = sxOf(q.x);
+    if (sx < -6 || sx > CW+6) continue;
+    g.fillStyle = q.col;
+    var sz = q.life > 24 ? 2 : 1;
+    g.fillRect(Math.round(sx), Math.round(q.y), sz, sz);
+  }
+}
+function drawPops(){
+  for (var i=0;i<pops.length;i++){
+    var q = pops[i], sx = sxOf(q.x);
+    if (sx < -30 || sx > CW+30) continue;
+    if (Math.floor(q.life/3)%2 === 0 && q.life < 14) continue;
+    text(g, String(q.v), Math.round(sx - textW(String(q.v))/2), Math.round(q.y), P.hudHi, 1);
+  }
+}
+
+/* ---------- scanner (the signature instrument) ---------- */
+function drawScanner(){
+  var x0 = 8, y0 = 3, w = CW - 16, h = 18;
+  var RANGE = CW * 3;                    /* the next three screens of planet */
+  var sc = w / RANGE;
+  g.fillStyle = '#05030d'; g.fillRect(x0, y0, w, h);
+  g.fillStyle = '#241a3e';
+  g.fillRect(x0, y0, w, 1); g.fillRect(x0, y0+h-1, w, 1);
+  g.fillRect(x0, y0, 1, h); g.fillRect(x0+w-1, y0, 1, h);
+
+  function px(wx){ return x0 + wrapDelta(wx - camX) * sc; }
+  function py(wy){ return y0 + 1 + ((wy - TOP) / (CH - TOP)) * (h - 2); }
+  function vis(x){ return x >= x0 + 1 && x <= x0 + w - 2; }
+
+  /* terrain ahead */
+  g.fillStyle = S.burning ? '#4a0f14' : '#2a1450';
+  for (var i=1;i<w-1;i++) g.fillRect(x0 + i, Math.round(py(groundY(camX + i / sc))), 1, 1);
+
+  /* the band you can actually see right now */
+  g.fillStyle = 'rgba(143,127,208,0.10)';
+  g.fillRect(x0+1, y0+1, CW*sc, h-2);
+  g.fillStyle = P.hud;
+  var b = Math.round(x0 + CW * sc);
+  g.fillRect(b, y0+1, 1, 4); g.fillRect(b, y0+h-5, 1, 4);
+
+  var j, X;
+  for (j=0;j<kits.length;j++){
+    X = px(kits[j].x); if (!vis(X)) continue;
+    g.fillStyle = kits[j].state === 'ground' ? P.kitC : P.warn;
+    g.fillRect(Math.round(X), Math.round(py(kits[j].y)), 1, 2);
+  }
+  for (j=0;j<dogs.length;j++){
+    X = px(dogs[j].x); if (!vis(X)) continue;
+    g.fillStyle = dogs[j].type === 'mut' ? P.mutB : P.dogB;
+    g.fillRect(Math.round(X), Math.round(py(dogs[j].y)), 2, 2);
+  }
+  for (j=0;j<bugs.length;j++){
+    X = px(bugs[j].x); if (!vis(X)) continue;
+    g.fillStyle = bugs[j].type === 'wasp' ? P.waspY : P.bugE;
+    g.fillRect(Math.round(X), Math.round(py(bugs[j].y)), 2, 1);
+  }
+  if (p && !p.dead && S.state === 'play'){
+    X = px(p.x);
+    g.fillStyle = Math.floor(S.t/4)%2 ? P.catW : P.catO;
+    g.fillRect(Math.round(X)-1, Math.round(py(p.y))-1, 3, 3);
+  }
+}
+
+function drawHud(){
+  var y = 24;
+  text(g, 'SCORE', 8, y, P.hud, 1);
+  text(g, pad6(S.score), 8 + textW('SCORE') + 6, y, P.hudHi, 1);
+
+  var wv = 'WAVE ' + S.wave;
+  text(g, wv, Math.round((CW - textW(wv))/2), y, S.burning ? P.warn : P.hud, 1);
+
+  /* lives as cat heads */
+  var lx = CW - 10;
+  for (var i=0;i<Math.min(S.lives,6);i++){
+    lx -= 9; blit(CAT_HEAD, lx, y);
+  }
+  /* bombs */
+  lx -= 8;
+  text(g, 'B' + S.bombs, lx - 4, y, S.bombs > 0 ? P.ok : P.hud, 1);
+}
+function pad6(n){ var s = String(n); while (s.length < 6) s = '0' + s; return s; }
+
+function drawOverlays(){
+  if (S.msgT > 0 && S.state === 'play'){
+    var alpha = S.msgT > 20 ? 1 : (Math.floor(S.t/3)%2);
+    if (alpha){
+      textC(g, S.msg, 66, P.hudHi, 2);
+      if (S.msgSub) textC(g, S.msgSub, 84, P.hud, 1);
+    }
+  }
+  if (S.paused){
+    dim(0.55);
+    textC(g, 'PAUSED', 92, P.hudHi, 3);
+    textC(g, 'PRESS P TO RESUME', 120, P.hud, 1);
+  }
+  if (S.state === 'title') drawTitle();
+  if (S.state === 'over') drawOver();
+}
+function dim(a){ g.fillStyle = 'rgba(7,5,15,' + a + ')'; g.fillRect(0, TOP-6, CW, CH-TOP+6); }
+
+function drawTitleScene(){
+  drawCat(demoCat.x, demoCat.y, 0);
+  /* three kittens waiting on the ridge, drawn in world space */
+  for (var i=0;i<kits.length;i++){
+    var sx = sxOf(kits[i].x);
+    if (sx < -12 || sx > CW+12) continue;
+    blit(KIT, sx-4, kits[i].y-4);
+  }
+}
+
+function drawTitle(){
+  dim(0.35);
+  textC(g, 'SKYCLAW', 52, P.catO, 4);
+  textC(g, 'DEFENDER OF THE NINE LIVES', 84, P.hud, 1);
+  textC(g, 'THE HOUNDS ARE TAKING THE KITTENS', 108, P.hudHi, 1);
+  textC(g, 'HOLD THE EAST LINE  SHOOT WHAT COMES  CATCH WHAT FALLS', 120, P.hud, 1);
+  if (Math.floor(S.t/22) % 2 === 0) textC(g, 'PRESS FIRE', 150, P.catW, 2);
+  textC(g, 'HI ' + pad6(S.hi), 176, P.hud, 1);
+}
+
+function drawOver(){
+  dim(0.62);
+  textC(g, 'GAME OVER', 60, P.warn, 3);
+  textC(g, 'SCORE ' + pad6(S.score), 96, P.hudHi, 2);
+  textC(g, 'WAVE ' + S.wave + '   SAVED ' + S.saved + '   TAKEN ' + S.taken, 118, P.hud, 1);
+  if (S.score >= S.hi && S.score > 0) textC(g, 'NEW HIGH SCORE', 134, P.catO, 1);
+  if (Math.floor(S.t/22) % 2 === 0) textC(g, 'PRESS FIRE', 158, P.catW, 2);
+}
+
+/* ---------- high score persistence (optional, guarded) ---------- */
+function loadHi(){
+  try{
+    if (window.storage && window.storage.get){
+      window.storage.get('skyclaw:hi').then(function(r){
+        if (r && r.value) S.hi = parseInt(r.value, 10) || 0;
+      }).catch(function(){});
+    }
+  }catch(e){}
+}
+function saveHi(){
+  try{
+    if (window.storage && window.storage.set) window.storage.set('skyclaw:hi', String(S.hi)).catch(function(){});
+  }catch(e){}
+}
+loadHi();
+
+/* ---------- marquee (same bitmap font, drawn once) ---------- */
+(function marquee(){
+  var m = document.getElementById('marquee');
+  var mg = m.getContext('2d');
+  mg.imageSmoothingEnabled = false;
+  mg.clearRect(0,0,384,46);
+  var title = 'SKYCLAW';
+  var tw = textW(title, 5);
+  var x = Math.round((384 - tw)/2);
+  text(mg, title, x+2, 8, '#3a1a63', 5);
+  text(mg, title, x, 6, '#ff9b3d', 5);
+  var sub = 'DEFENDER OF THE NINE LIVES';
+  text(mg, sub, Math.round((384 - textW(sub,1))/2), 38, '#8f7fd0', 1);
+})();
+
+/* ---------- title world setup ---------- */
+genTerrain();
+camX = 0;
+seedKittens();
+
+/* ---------- main loop ---------- */
+var last = 0, acc = 0;
+function frame(t){
+  requestAnimationFrame(frame);
+  if (!last) last = t;
+  var dt = t - last; last = t;
+  if (dt > 120) dt = 120;
+  acc += dt;
+  var guard = 0;
+  while (acc >= 16.6667 && guard < 5){ update(); acc -= 16.6667; guard++; }
+  if (guard >= 5) acc = 0;
+  render();
+}
+requestAnimationFrame(frame);
+
+document.addEventListener('visibilitychange', function(){
+  if (document.hidden && S.state === 'play') S.paused = true;
+});
+
+})();
+</script>
+
+<script data-engagement-beacon="7">
+// Blocker-proof engagement beacon — see ~/Scripts/inject_beacon.py
+(function(){
+  var BEACON = 'https://media.thomaswoodrow.com/_e';
+  // The page's own tracking is left alone. These say which Plausible events it
+  // does NOT already fire, so the shim fills the gaps without double-counting.
+  var P_PLAY = true, P_MILESTONES = true, P_CARDS = true;
+  var sent = {};
+  // Plausible milestones keep their own dedupe: the server records every 10%,
+  // but the dashboard still gets 25/50/75 so its existing goals and history
+  // stay comparable. Two ladders, one pass.
+  var sentP = {};
+
+  function plaus(name, props){
+    if (typeof window.plausible === 'function') window.plausible(name, { props: props || {} });
+  }
+
+  function slug(){
+    var parts = location.pathname.split('/').filter(Boolean);
+    var first = parts[0] || 'root';
+    return first.replace(/\.html?$/i, '');
+  }
+  // The code rides on the URL, but only on the page that was actually linked.
+  // Click deeper into the same site and it's gone from location.search — so
+  // fall back to the referring page, which still carries it.
+  function refCode(){
+    var here = new URLSearchParams(location.search).get('ref');
+    if (here) return here;
+    try {
+      if (!document.referrer) return null;
+      var r = new URL(document.referrer);
+      if (r.origin !== location.origin) return null;   // only trust our own pages
+      return r.searchParams.get('ref');
+    } catch (err) { return null; }
+  }
+  // Raw fire — no dedupe. Used by dwell (repeats with a growing total) and
+  // clicks (each distinct link is its own event).
+  function sendRaw(event, pct){
+    try {
+      var q = new URLSearchParams({ e: event, s: slug(), p: String(Math.round(pct || 0)) });
+      var ref = refCode();
+      if (ref) q.set('ref', ref);
+      var u = BEACON + '?' + q.toString();
+      if (navigator.sendBeacon) navigator.sendBeacon(u);
+      else fetch(u, { keepalive: true, mode: 'no-cors' });
+    } catch (err) { /* tracking must never break the page */ }
+  }
+  // Once-per-event — for milestones that should fire exactly once (open, play,
+  // 25/50/75/complete, each card reached).
+  function send(event, pct){
+    if (sent[event]) return;
+    sent[event] = 1;
+    sendRaw(event, pct);
+  }
+
+  send('open', 0);
+
+  // ---- media depth -------------------------------------------------------
+  var st = new WeakMap();
+  function state(el){
+    if (!st.has(el)) st.set(el, { heard: 0, last: null });
+    return st.get(el);
+  }
+  function isMedia(el){ return el && (el.tagName === 'AUDIO' || el.tagName === 'VIDEO'); }
+  // The reel player swaps src via load(); each track counts from zero.
+  document.addEventListener('loadstart', function(e){
+    if (isMedia(e.target)) st.set(e.target, { heard: 0, last: null });
+  }, true);
+  function label(el){ return el.tagName === 'VIDEO' ? 'Video' : 'Audio'; }
+  document.addEventListener('play', function(e){
+    if (!isMedia(e.target)) return;
+    if (!sent.play && P_PLAY) plaus(label(e.target) + ' Play', { page: document.title });
+    send('play', 0);
+  }, true);
+  document.addEventListener('timeupdate', function(e){
+    var el = e.target;
+    if (!isMedia(el) || !isFinite(el.duration) || !el.duration) return;
+    var s = state(el), now = el.currentTime;
+    if (s.last !== null) {
+      // A real gap between timeupdates is small; anything bigger is a seek.
+      // Scale by playbackRate or someone listening at 2x reads as a scrubber.
+      var d = now - s.last, lim = 1.5 * Math.max(1, el.playbackRate);
+      if (d > 0 && d < lim) s.heard += d;
+    }
+    s.last = now;
+    var pct = s.heard / el.duration * 100;
+    // Every 10%. Quartiles are too coarse for long-form: on a 27-minute
+    // chapter the first checkpoint was ~7 minutes in, so anyone who listened
+    // for six minutes reported the same 0% as someone who bounced instantly.
+    [10, 20, 30, 40, 50, 60, 70, 80, 90].forEach(function(m){
+      if (pct < m) return;
+      send(String(m), m);
+    });
+    [25, 50, 75].forEach(function(m){
+      if (pct < m || sentP[m]) return;
+      sentP[m] = 1;
+      if (P_MILESTONES) plaus(label(el) + ' ' + m + '%', { page: document.title });
+    });
+  }, true);
+  document.addEventListener('ended', function(e){
+    if (!isMedia(e.target)) return;
+    if (!sent.complete && P_MILESTONES) plaus(label(e.target) + ' Completed', { page: document.title });
+    send('complete', 100);
+  }, true);
+
+  // ---- deck depth --------------------------------------------------------
+  // Same rule the deck's own Plausible tracking uses: the card whose band
+  // covers the viewport midline. Reports the furthest card reached, and which
+  // card is under the midline right now, for the per-card clock below.
+  //
+  // Three markup shapes, tried in order. This used to be section[data-card]
+  // alone, which is deck-template's shape — the DEPLOYED decks nest a card div
+  // inside a slide section instead, so the selector matched nothing and every
+  // deck recorded zero progress while looking like it worked. (Written without
+  // the literal markup: greps counting slides on a page must not match the
+  // tracker that counts them.)
+  var cards = document.querySelectorAll('section[data-card]');
+  if (!cards.length) cards = document.querySelectorAll('.deck .slide, main .slide');
+  if (!cards.length) cards = document.querySelectorAll('[data-card]');
+  // tickClock is assigned by the clock below. Calling it BEFORE curCard moves is
+  // what makes per-card time mean anything: the clock only wakes every 15s, so
+  // without this the whole interval is credited to whichever card happened to be
+  // on screen when it fired. A first run through the live deck proved it —
+  // 21 cards read, and the seconds landed on cards 17 and 20 alone.
+  var cardSecs = [], curCard = -1, tickClock = function(){};
+  if (cards.length && !/[?&]edit\b/.test(location.search)) {
+    var deepest = 0;
+    var checkCards = function(){
+      var mid = window.innerHeight / 2;
+      for (var i = 0; i < cards.length; i++) {
+        var r = cards[i].getBoundingClientRect();
+        if (r.top > mid || r.bottom < mid) continue;
+        if (i !== curCard) tickClock();     // credit the card being left
+        curCard = i;                       // where the clock accrues
+        if (i + 1 > deepest) {
+          deepest = i + 1;
+          if (P_CARDS) plaus('Card Viewed', { deck: document.title, card: deepest + '/' + cards.length });
+          // One event per card reached. pct is progress through the deck, so a
+          // half-read deck reads as 50 the same way half-heard audio does.
+          send('card' + deepest, deepest / cards.length * 100);
+        }
+        break;                             // one card owns the midline
+      }
+    };
+    addEventListener('scroll', checkCards, { passive: true });
+    addEventListener('resize', checkCards, { passive: true });
+    checkCards();
+  }
+
+  // ---- the activity clock: time on the page, and time per card -----------
+  // One clock drives both. Counts only visible, foregrounded seconds — a
+  // backgrounded tab doesn't accrue time — and attributes each tick to
+  // whichever card is under the viewport midline at that moment, so scrolling
+  // back to re-read a card adds to that card. Beaconed every 15s and on
+  // hide/unload, carrying cumulative totals in p, so the largest value
+  // server-side is the session total. Per-card events are 'cardt<N>'; only
+  // cards whose whole-second total changed are re-sent.
+  (function(){
+    var active = 0, last = Date.now(), visible = !document.hidden, sentSecs = [];
+    function tick(){
+      var now = Date.now(), d = (now - last) / 1000;
+      last = now;
+      // A gap far larger than the 15s cadence means sleep or a stalled timer,
+      // not reading. Dropping it keeps a laptop shut overnight from reading as
+      // eight hours on card 3.
+      if (!visible || d <= 0 || d > 60) return;
+      active += d;
+      if (curCard >= 0) cardSecs[curCard] = (cardSecs[curCard] || 0) + d;
+    }
+    tickClock = tick;   // so a card change settles the clock before moving on
+    function flush(){
+      tick();
+      if (active >= 1) sendRaw('dwell', active);
+      for (var i = 0; i < cardSecs.length; i++) {
+        var s = Math.round(cardSecs[i] || 0);
+        if (s >= 1 && s !== sentSecs[i]) { sentSecs[i] = s; sendRaw('cardt' + (i + 1), s); }
+      }
+    }
+    document.addEventListener('visibilitychange', function(){
+      tick(); visible = !document.hidden; last = Date.now();
+      if (document.hidden) flush();
+    });
+    addEventListener('pagehide', flush);
+    addEventListener('beforeunload', flush);
+    setInterval(flush, 15000);
+  })();
+
+  // ---- outbound clicks: what they clicked --------------------------------
+  // Delegated capture-phase listener on links leaving this page. The event
+  // string carries a short host+path label so the sheet shows WHICH link was
+  // followed. In-page anchors, mailto/tel and non-http schemes are ignored.
+  document.addEventListener('click', function(e){
+    try {
+      var a = e.target && e.target.closest && e.target.closest('a[href]');
+      if (!a) return;
+      var raw = a.getAttribute('href') || '';
+      if (/^(#|javascript:|mailto:|tel:|sms:)/i.test(raw)) return;
+      var u; try { u = new URL(a.href, location.href); } catch (_) { return; }
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') return;
+      var path = (u.pathname && u.pathname !== '/') ? u.pathname : '';
+      var label = (u.host.replace(/^www\./, '') + path).slice(0, 24);
+      sendRaw('click:' + label, 0);
+    } catch (err) { /* never let tracking break a click */ }
+  }, true);
+})();
+</script>
+</body>
+</html>
