@@ -12,8 +12,17 @@
     --glow:#8f7fd0;
     --hot:#ff9b3d;
   }
-  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-  html,body{height:100%}
+  *{
+    box-sizing:border-box;
+    -webkit-tap-highlight-color:transparent;
+    -webkit-touch-callout:none;      /* no long-press callout on iOS */
+    -webkit-user-select:none;        /* no text selection or magnifier */
+    -moz-user-select:none;
+    -ms-user-select:none;
+    user-select:none;
+    -webkit-user-drag:none;
+  }
+  html,body{height:100%;overscroll-behavior:none;touch-action:manipulation}
   body{
     margin:0;background:
       radial-gradient(120% 90% at 50% 0%, #150e2c 0%, var(--void) 62%);
@@ -39,6 +48,7 @@
   .tube{position:relative;width:100%;aspect-ratio:16/9;border-radius:8px;overflow:hidden;background:#000}
   canvas#screen{
     display:block;width:100%;height:100%;image-rendering:pixelated;
+    touch-action:none;-webkit-user-select:none;user-select:none;
   }
   .scan{
     position:absolute;inset:0;pointer-events:none;
@@ -55,25 +65,37 @@
   }
   .legend b{color:var(--hot);font-weight:600}
 
-  /* touch controls: only on coarse pointers */
+  /* touch controls: shown whenever the device reports touch points */
   .pad{display:none}
+  body.touch .pad{
+    display:flex;width:min(100%,880px);justify-content:space-between;align-items:flex-end;gap:12px;
+    touch-action:none;
+  }
+  .dpad{display:grid;grid-template-columns:repeat(3,52px);grid-template-rows:repeat(3,44px);gap:4px}
+  .btn{
+    display:flex;align-items:center;justify-content:center;
+    touch-action:none;-webkit-touch-callout:none;
+    -webkit-user-select:none;user-select:none;
+    background:linear-gradient(180deg,#2b2050,#150e2c);
+    border:1px solid #3a2c66;border-radius:8px;color:#cfc3ff;
+    font:600 11px/1 ui-monospace,monospace;letter-spacing:.1em;
+  }
+  .btn:active{background:linear-gradient(180deg,#4a3688,#241a3e);color:#fff}
+  .acts{display:flex;gap:8px;align-items:flex-end}
+  .big{width:74px;height:74px;border-radius:50%;font-size:12px}
+  .sm{width:58px;height:44px}
+  .sp{visibility:hidden;pointer-events:none}
+  /* second, independent trigger: if the capability check ever fails, the media query still shows the pad */
   @media (hover:none) and (pointer:coarse){
     .pad{
       display:flex;width:min(100%,880px);justify-content:space-between;align-items:flex-end;gap:12px;
-      user-select:none;touch-action:none;
+      touch-action:none;
     }
-    .dpad{display:grid;grid-template-columns:repeat(3,52px);grid-template-rows:repeat(3,44px);gap:4px}
-    .btn{
-      display:flex;align-items:center;justify-content:center;
-      background:linear-gradient(180deg,#2b2050,#150e2c);
-      border:1px solid #3a2c66;border-radius:8px;color:#cfc3ff;
-      font:600 11px/1 ui-monospace,monospace;letter-spacing:.1em;
-    }
-    .btn:active{background:linear-gradient(180deg,#4a3688,#241a3e);color:#fff}
-    .acts{display:flex;gap:8px;align-items:flex-end}
-    .big{width:74px;height:74px;border-radius:50%;font-size:12px}
-    .sm{width:58px;height:44px}
-    .sp{visibility:hidden}
+  }
+  @media (max-width:820px){
+    .dpad{grid-template-columns:repeat(3,48px);grid-template-rows:repeat(3,40px)}
+    .big{width:66px;height:66px}
+    .sm{width:52px;height:40px}
   }
 </style>
 <!-- Plausible Analytics -->
@@ -553,11 +575,35 @@ function press(k){
 
 /* touch */
 var pad = document.getElementById('pad');
+if (navigator.maxTouchPoints > 0 || 'ontouchstart' in window){
+  document.body.classList.add('touch');
+}
+/* iPadOS keeps trying to select, magnify, and zoom on a held button — refuse all of it */
+['selectstart','contextmenu','gesturestart','gesturechange','dragstart'].forEach(function(ev){
+  document.addEventListener(ev, function(e){ e.preventDefault(); }, {passive:false});
+});
+document.addEventListener('touchstart', function(e){
+  if (e.touches.length > 1) e.preventDefault();      /* pinch zoom */
+}, {passive:false});
+document.addEventListener('touchmove', function(e){ e.preventDefault(); }, {passive:false});
+var lastTouchEnd = 0;
+document.addEventListener('touchend', function(e){
+  var now = Date.now();
+  if (now - lastTouchEnd < 320) e.preventDefault();  /* double-tap zoom */
+  lastTouchEnd = now;
+}, {passive:false});
 function bindPad(){
   var btns = pad.querySelectorAll('[data-k]');
   Array.prototype.forEach.call(btns, function(b){
     var k = b.getAttribute('data-k');
-    b.addEventListener('pointerdown', function(e){ e.preventDefault(); if(!keys[k]) press(k); keys[k]=true; b.setPointerCapture(e.pointerId); });
+    b.addEventListener('touchstart', function(e){ e.preventDefault(); }, {passive:false});
+    b.addEventListener('touchend', function(e){ e.preventDefault(); }, {passive:false});
+    b.addEventListener('pointerdown', function(e){
+      e.preventDefault();
+      if (!keys[k]) press(k);
+      keys[k] = true;
+      try { b.setPointerCapture(e.pointerId); } catch(err){}
+    });
     b.addEventListener('pointerup', function(e){ e.preventDefault(); keys[k]=false; });
     b.addEventListener('pointercancel', function(){ keys[k]=false; });
     b.addEventListener('pointerleave', function(){ keys[k]=false; });
